@@ -1,40 +1,39 @@
 # InteractiveSystem
 
-InteractiveSystem ist ein digitales Lagerverwaltungssystem zur Verwaltung von Lagerbeständen, Ausleihen und Rückgaben. Durch flexible Speicheranbindungen, automatisierte Abläufe und verschiedene Exportmöglichkeiten ermöglicht es eine strukturierte und effiziente Organisation mehrerer Lager innerhalb einer einzigen Anwendung.
+InteractiveSystem ist ein digitales Lagerverwaltungssystem zur Verwaltung von Lagerbeständen, Ausleihen und Rückgaben. Durch flexible Speicheranbindungen, automatisierte Abläufe, Packlisten, QR-Code-Etikettierung und verschiedene Exportmöglichkeiten ermöglicht es eine strukturierte und effiziente Organisation mehrerer Lager innerhalb einer einzigen Anwendung.
 
 ## ✨ Funktionen
 
-### 📦 Lagerverwaltung
+### 📦 Lagerverwaltung & Packlisten
 - **Mehrere Lager:** Verwaltung mehrerer Lager innerhalb einer einzigen App.
-- **Individuelle Sortierung:** Sortierung der Gegenstände innerhalb eines Lagers.
-- **Packlisten:** Erstellung und Verwaltung von Packlisten zur übersichtlichen Zusammenstellung benötigter Gegenstände.
+- **Individuelle Sortierung:** Sortierung der Gegenstände nach Inventarnummer, Kategorie oder Marke.
+- **Packlisten (Room-DB):** Erstellung, Verwaltung und persistente Speicherung von Packlisten in einer relationalen Datenbank.
+- **Sammel-Ausleihe & Rückgabe:** 1-Klick-Ausleihe und -Rückgabe von gesamten Packlisten für Personen oder Klassen/Gruppen.
+- **QR-Code Etiketten-PDF:** Generierung von druckbaren DIN-A4 Etiketten-Druckbögen (3x7 Raster) mit QR-Codes, Artikeldetails und Schnitträndern.
 - **NFC- und QR-Code-System:** Identifikation und Verwaltung von Gegenständen mithilfe von NFC-Tags und QR-Codes.
 
-### 🔄 Ausleih- und Rückgabesystem
-- **Automatische Ausleihe:** Das integrierte Packsystem ermöglicht automatisierte Ausleihvorgänge.
-- **Eigene Ausleihen und Rückgaben:** Übersicht über persönliche Ausleih- und Rückgabevorgänge.
-- **Ausführliches Logsystem:** Nachvollziehbare Protokollierung relevanter Vorgänge im System.
-- **Automatisches Ausblenden von Rückgaben:** Abgeschlossene Rückgaben werden nach drei Tagen aus der entsprechenden Übersicht ausgeblendet.
+### 🔄 Ausleih-, Rückgabe- und Logsystem
+- **Wer hat was & Überfällige Rückgaben:** Nachverfolgung von Ausleihern (Person/Klasse) und ein eigener Tab für überfällige Ausleihen (> 7 Tage) im Log-System.
+- **Eigene Ausleihen und Rückgaben:** Übersicht über persönliche Ausleih- und Rückgabevorgänge (mit echten Benutzernamen).
+- **Ausführliches Logsystem:** Nachvollziehbare Protokollierung aller Vorgänge.
+- **Automatisches Ausblenden von Rückgaben:** Abgeschlossene Rückgaben werden nach drei Tagen aus der Standardübersicht ausgeblendet.
 
-### 💾 Speicherverwaltung
+### 💾 Speicherverwaltung & Synchronisation
 - **Flexible Speicherorte:** Anbindung von Speicherorten über WebDAV, FTP, SFTP und SMB.
-- **Neuerstellung:** Möglichkeit, neue Lager beziehungsweise Systemstrukturen anzulegen.
-- **Migration:** Übertragung bestehender Daten und Strukturen in eine neue Umgebung.
-- **Rollbacksystem:** Wiederherstellung vorheriger Zustände über Backups. Es werden maximal fünf Backups vorgehalten.
+- **Robustes Multi-Device Sync:** Non-destruktives Mergen von Daten bei Parallelarbeit (verhindert Datenverlust bei Offline-Nutzung).
+- **Einstellbarer Backup-Rhythmus:** Konfigurierbare Intervalle (6h, 12h, 24h, 48h) für automatische Hintergrund-Backups.
+- **Rollbacksystem:** Wiederherstellung vorheriger Zustände über bis zu fünf Cloud-Backups.
 
-### 🔐 Sicherheit und Benutzerverwaltung
-- **Administratorpasswort:** Das Passwort muss mindestens acht Zeichen lang sein und folgende Anforderungen erfüllen:
-  - Mindestens ein Großbuchstabe
-  - Mindestens ein Kleinbuchstabe
-  - Mindestens eine Zahl
-  - Mindestens ein Sonderzeichen
-- **Benutzer-PIN:** Normale Nutzer authentifizieren sich über eine vierstellige PIN.
-- **Benutzererstellung:** Erstellung und Verwaltung von Administratoren und normalen Nutzern mit unterschiedlichen Authentifizierungsanforderungen.
+### 🔐 Sicherheit & Personalisierung
+- **Individuelle Farb-Themes (Google Pixel Style):** Per-User Farbauswahl (Material You / Dynamic Color, Blau, Grün, Orange, Purpur, Schiefer) sowie Hell/Dunkel-Modus.
+- **In-App Benutzerverwaltung:** Admins können direkt in der App neue Benutzer anlegen und löschen.
+- **Sichere Authentifizierung:** Administratorpasswort mit starken Richtlinien und vierstellige Nutzer-PIN / 2FA.
+- **Sicherheitsvorkehrungen:** Strikte TLS-Prüfung, deaktiviertes App-Backup (`allowBackup=false`) und gesicherter CSV-Export (UTF-8 BOM, Formelschutz).
 
 ### 📄 Exportmöglichkeiten
-- **CSV-Export:** Export von Lagerbeständen zur weiteren Verarbeitung in Tabellenkalkulationsprogrammen.
-- **PDF-Export:** Export von Lagerbeständen als übersichtliche PDF-Dokumente.
-- **Packlisten:** Bereitstellung von Packlisten für Planung und Durchführung.
+- **CSV-Export:** Excel-kompatibler Export (mit UTF-8 BOM und Formula-Injection-Schutz).
+- **Lagerbericht PDF:** Detaillierte PDF-Dokumente für Lagerbestände und Protokolle.
+- **QR-Code Etiketten-PDF:** Druckbögen für Inventar-Labels.
 
 ## 🗂️ Unterstützte Speicherprotokolle
 
@@ -49,24 +48,15 @@ InteractiveSystem ist ein digitales Lagerverwaltungssystem zur Verwaltung von La
 
 | Bereich | Funktionen |
 |---|---|
-| Lagerverwaltung | Mehrere Lager, individuelle Sortierung |
-| Ausleihe | Automatische Ausleihe, persönliche Ausleihübersicht |
-| Rückgabe | Rückgabeübersicht, automatisches Ausblenden nach drei Tagen |
-| Protokollierung | Ausführliches Logsystem |
-| Sicherheit | Administratorpasswort mit Mindestanforderungen, vierstellige Nutzer-PIN |
-| Backups | Rollbacksystem mit maximal fünf Backups |
+| Lagerverwaltung | Mehrere Lager, Sortierung, Packlisten, Etiketten-PDF |
+| Ausleihe | Sammel-Ausleihe, überfällige Rückgaben, persönliche Übersicht |
+| Rückgabe | Sammel-Rückgabe, automatisches Ausblenden |
+| Protokollierung | Logsystem mit Benutzernamen und Status-Filtern |
+| Sicherheit & Themes | Benutzerverwaltung, starkes Passwort, per-User Farb-Themes (Pixel Style) |
+| Sync & Backups | Non-destruktives Multi-Device Sync, einstellbarer Backup-Rhythmus |
 | Identifikation | NFC- und QR-Code-System |
-| Datenexport | CSV- und PDF-Export |
-| Datenverwaltung | Neuerstellung und Migration |
-| Speicheranbindung | WebDAV, FTP, SFTP und SMB |
-| Packlisten | Erstellung und Verwaltung von Packlisten |
+| Datenexport | CSV, Lager-PDF und QR-Etiketten-PDF |
 
 ## 🎯 Ziel
 
-InteractiveSystem vereint Lagerverwaltung, Ausleihprozesse und Bestandsdokumentation in einer zentralen Anwendung.
-
-Das System ist darauf ausgelegt, wiederkehrende Arbeitsabläufe zu vereinfachen, Gegenstände schnell zu identifizieren und Lagerbestände übersichtlich zu verwalten. Durch flexible Speicheranbindungen, automatisierte Ausleihvorgänge und integrierte Exportmöglichkeiten eignet es sich für unterschiedliche Einsatzbereiche, in denen Gegenstände organisiert, ausgegeben und zurückgenommen werden müssen.
-
----
-
-*Weitere Informationen zu Installation, Konfiguration und Nutzung werden entsprechend dem Projektumfang ergänzt.*
+InteractiveSystem vereint Lagerverwaltung, Ausleihprozesse und Bestandsdokumentation in einer zentralen, modernen Anwendung für Schulen, Vereine und Unternehmen.
