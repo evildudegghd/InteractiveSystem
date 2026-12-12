@@ -18,11 +18,9 @@ import com.lagersystem.interactivesystem.sync.CloudSyncProvider
 import com.lagersystem.interactivesystem.sync.CloudSyncService
 import com.lagersystem.interactivesystem.util.SecurityUtils
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.withContext
+import java.net.URI
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -35,6 +33,7 @@ class InventoryRepository @Inject constructor(
     private val warehouseDao: WarehouseDao,
     private val userDao: UserDao,
     private val logDao: LogDao,
+    private val packingListDao: PackingListDao,
     private val syncProvider: CloudSyncProvider,
     private val preferenceManager: PreferenceManager
 ) {
@@ -50,16 +49,16 @@ class InventoryRepository @Inject constructor(
         }
     }
 
+    private val _syncStatus = MutableStateFlow<SyncStatus>(SyncStatus.Idle)
+    val syncStatus: StateFlow<SyncStatus> = _syncStatus.asStateFlow()
+
     sealed class SyncStatus {
         object Idle : SyncStatus()
         object Checking : SyncStatus()
-        data class Conflict(val cloudData: SyncData, val etag: String) : SyncStatus()
         object Success : SyncStatus()
         data class Error(val message: String) : SyncStatus()
+        data class Conflict(val cloudData: SyncData, val etag: String) : SyncStatus()
     }
-
-    private val _syncStatus = MutableStateFlow<SyncStatus>(SyncStatus.Idle)
-    val syncStatus = _syncStatus.asStateFlow()
 
     val recentWarehouseIds: Flow<List<Long>> = preferenceManager.recentWarehouseIds
 
@@ -86,28 +85,33 @@ class InventoryRepository @Inject constructor(
         if (response.isNotFound) {
             val legacy = service.getFileWithMeta("inventory_sync.json")
             if (!legacy.isNotFound && !legacy.isError && legacy.content != null) {
-                // If we just migrated or have already seen this legacy file, don't trigger conflict
-                if (legacy.etag == lastEtag || isFirstCheckAfterSetup || isBackgroundSync) {
-                    if ((isFirstCheckAfterSetup || isBackgroundSync) && legacy.etag != null) {
-                        preferenceManager.saveLastSyncEtag(legacy.etag)
-                    }
-                    _syncStatus.value = SyncStatus.Success
-                    return@withContext
+                if (legacy.etag != null) {
+                    preferenceManager.saveLastSyncEtag(legacy.etag)
                 }
-                val cloudData = parseSyncData(legacy.content) ?: return@withContext
-                _syncStatus.value = SyncStatus.Conflict(cloudData, legacy.etag ?: "")
+                _syncStatus.value = SyncStatus.Success
                 return@withContext
             }
-            // Truly nothing found, upload local state
-            uploadLocalState(null)
+            if (!isFirstCheckAfterSetup) {
+                uploadLocalState(null)
+            } else {
+                _syncStatus.value = SyncStatus.Success
+            }
             return@withContext
         }
 
         val remoteEtag = response.etag?.trim()?.removeSurrounding("\"")
+        if (isFirstCheckAfterSetup) {
+            if (remoteEtag != null) {
+                preferenceManager.saveLastSyncEtag(remoteEtag)
+            }
+            _syncStatus.value = SyncStatus.Success
+            return@withContext
+        }
+
         if (remoteEtag != lastEtag) {
             val cloudData = parseSyncData(response.content)
             if (cloudData != null) {
-                if (isFirstCheckAfterSetup || isBackgroundSync) {
+                if (isBackgroundSync) {
                     performOverwriteFromCloud(cloudData, remoteEtag ?: "")
                 } else {
                     _syncStatus.value = SyncStatus.Conflict(cloudData, remoteEtag ?: "")
@@ -173,30 +177,7 @@ class InventoryRepository @Inject constructor(
     }
 
     suspend fun performOverwriteFromCloud(cloudData: SyncData, etag: String): SyncData = withContext(Dispatchers.IO) {
-        val localItems = itemDao.getAllItemsSync()
-        val localWarehouses = warehouseDao.getAllWarehousesSync()
-        val localUsers = userDao.getAllUsersSync()
-        
-        val isSame = localItems == cloudData.items &&
-                     localWarehouses == cloudData.warehouses &&
-                     localUsers == cloudData.users
-
-        if (!isSame) {
-            itemDao.deleteAll()
-            warehouseDao.deleteAll()
-            userDao.deleteAll()
-            logDao.deleteAll()
-            cloudData.items.forEach { itemDao.insertItem(it.copy(serialNumbers = it.serialNumbers.orEmpty())) }
-            cloudData.warehouses.forEach { warehouseDao.insertWarehouse(it) }
-            cloudData.users.forEach { 
-                userDao.insertUser(it)
-                // Sync Admin password to PreferenceManager during migration
-                if (it.role == UserRole.ADMIN && it.passwordHash != null) {
-                    preferenceManager.setAdminPassword(it.passwordHash)
-                }
-            }
-            cloudData.logs.forEach { logDao.insertLog(it) }
-        }
+        mergeData(cloudData)
         preferenceManager.saveLastSyncEtag(etag.trim().removeSurrounding("\""))
         _syncStatus.value = SyncStatus.Success
         cloudData
@@ -212,17 +193,6 @@ class InventoryRepository @Inject constructor(
     }
 
     suspend fun getBackupData(fileName: String): SyncData? = withContext(Dispatchers.IO) {
-        val service = syncProvider.getService()
-        val url = preferenceManager.webDavUrl.first() ?: return@withContext null
-        val user = preferenceManager.webDavUser.first() ?: return@withContext null
-        val pass = preferenceManager.webDavPass.first() ?: return@withContext null
-        service.configure(url, user, pass)
-        val response = service.getFileWithMeta(fileName)
-        response.content?.let { parseSyncData(it) }
-    }
-
-    suspend fun performRollback(fileName: String): SyncData? = withContext(Dispatchers.IO) {
-        _syncStatus.value =SyncStatus.Checking
         val url = preferenceManager.webDavUrl.first() ?: return@withContext null
         val user = preferenceManager.webDavUser.first() ?: return@withContext null
         val pass = preferenceManager.webDavPass.first() ?: return@withContext null
@@ -233,7 +203,29 @@ class InventoryRepository @Inject constructor(
             val cloudData = parseSyncData(response.content)
             if (cloudData != null) {
                 performOverwriteFromCloud(cloudData, response.etag ?: "")
-                // Overwrite inventory.isdb so this backup becomes the main active file on the server
+                service.uploadFile("inventory.isdb", response.content, null)
+                cloudData
+            } else {
+                _syncStatus.value = SyncStatus.Error("Backup konnte nicht geparst werden.")
+                null
+            }
+        } else {
+            _syncStatus.value = SyncStatus.Error("Backup $fileName nicht gefunden oder Fehler.")
+            null
+        }
+    }
+
+    suspend fun performRollback(fileName: String): SyncData? = withContext(Dispatchers.IO) {
+        val url = preferenceManager.webDavUrl.first() ?: return@withContext null
+        val user = preferenceManager.webDavUser.first() ?: return@withContext null
+        val pass = preferenceManager.webDavPass.first() ?: return@withContext null
+        val service = syncProvider.getService()
+        service.configure(url, user, pass)
+        val response = service.getFileWithMeta(fileName)
+        if (response.content != null) {
+            val cloudData = parseSyncData(response.content)
+            if (cloudData != null) {
+                performOverwriteFromCloud(cloudData, response.etag ?: "")
                 service.uploadFile("inventory.isdb", response.content, null)
                 cloudData
             } else {
@@ -247,11 +239,23 @@ class InventoryRepository @Inject constructor(
     }
 
     private suspend fun uploadLocalState(ifMatchEtag: String?) {
+        val allWarehouses = warehouseDao.getAllWarehousesSync()
+        val allPackingLists = packingListDao.getAllPackingListsSync().map { entity ->
+            PackingList(
+                id = entity.id,
+                warehouseId = entity.warehouseId,
+                title = entity.title,
+                createdBy = entity.createdBy,
+                items = entity.items,
+                timestamp = entity.timestamp
+            )
+        }
         val localData = SyncData(
             items = itemDao.getAllItemsSync(),
-            warehouses = warehouseDao.getAllWarehousesSync(),
+            warehouses = allWarehouses,
             users = userDao.getAllUsersSync(),
-            logs = logDao.getAllLogsSync()
+            logs = logDao.getAllLogsSync(),
+            packingLists = allPackingLists
         )
         val json = gson.toJson(localData)
         val service = syncProvider.getService()
@@ -263,9 +267,9 @@ class InventoryRepository @Inject constructor(
                           remoteData.items != localData.items ||
                           remoteData.warehouses != localData.warehouses ||
                           remoteData.users != localData.users ||
-                          remoteData.logs != localData.logs
+                          remoteData.logs != localData.logs ||
+                          remoteData.packingLists != localData.packingLists
 
-        // Only backup and upload if data has changed compared to what's on server
         if (!remote.isError && isDifferent) {
             rotateBackups(service, json)
             val success = service.uploadFile("inventory.isdb", json, ifMatchEtag)
@@ -287,21 +291,48 @@ class InventoryRepository @Inject constructor(
     private suspend fun rotateBackups(service: CloudSyncService, currentJson: String) {
         val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
         val backupName = "inventory_$timestamp.isdb"
-        
+        val allFiles = service.listFiles("").filter { it.startsWith("inventory_") && it.endsWith(".isdb") }.sorted()
         service.uploadFile(backupName, currentJson, null)
-        val allFiles = service.listFiles("").filter { it.startsWith("inventory_") && it.endsWith(".isdb") }
-        if (allFiles.size > 5) {
-            val sortedFiles = allFiles.sortedDescending()
-            val toDelete = sortedFiles.drop(5)
-            toDelete.forEach { service.deleteFile(it) }
+        if (allFiles.size >= 5) {
+            val oldest = allFiles.first()
+            service.deleteFile(oldest)
         }
     }
 
     suspend fun getItemByInventoryNumber(inventoryNumber: String) = itemDao.getItemByInventoryNumber(inventoryNumber)
     suspend fun getAllItemsSync() = itemDao.getAllItemsSync()
-    fun getPackingLists(warehouseId: Long) = preferenceManager.packingLists(warehouseId, gson)
-    suspend fun savePackingList(warehouseId: Long, packingList: PackingList) = preferenceManager.savePackingList(warehouseId, packingList, gson)
-    suspend fun deletePackingList(warehouseId: Long, id: String) = preferenceManager.deletePackingList(warehouseId, id, gson)
+    
+    fun getPackingLists(warehouseId: Long): Flow<List<PackingList>> {
+        return packingListDao.getPackingLists(warehouseId).map { entities ->
+            entities.map { entity ->
+                PackingList(
+                    id = entity.id,
+                    warehouseId = entity.warehouseId,
+                    title = entity.title,
+                    createdBy = entity.createdBy,
+                    items = entity.items,
+                    timestamp = entity.timestamp
+                )
+            }
+        }
+    }
+
+    suspend fun savePackingList(warehouseId: Long, packingList: PackingList) = withContext(Dispatchers.IO) {
+        val entity = PackingListEntity(
+            id = packingList.id,
+            warehouseId = packingList.warehouseId,
+            title = packingList.title,
+            createdBy = packingList.createdBy,
+            items = packingList.items,
+            timestamp = packingList.timestamp
+        )
+        packingListDao.insertPackingList(entity)
+    }
+
+    suspend fun deletePackingList(warehouseId: Long, id: String) = withContext(Dispatchers.IO) {
+        packingListDao.deletePackingListById(id)
+    }
+
     fun searchItems(query: String) = itemDao.searchItems(query)
     fun getItemsByWarehouse(warehouseId: Long) = itemDao.getItemsByWarehouse(warehouseId)
     fun getAllWarehouses() = warehouseDao.getAllWarehouses()
@@ -316,7 +347,26 @@ class InventoryRepository @Inject constructor(
         val user = preferenceManager.webDavUser.first() ?: return@withContext emptyList()
         val pass = preferenceManager.webDavPass.first() ?: return@withContext emptyList()
         service.configure(url, user, pass)
-        service.listFolders(path)
+        searchFolders(service, "", path.trim('/'))
+    }
+
+    private suspend fun searchFolders(service: CloudSyncService, currentPath: String, target: String): List<String> {
+        val folders = mutableListOf<String>()
+        try {
+            val list = service.listFiles(currentPath)
+            for (item in list) {
+                val fullPath = if (currentPath.isEmpty()) item else "$currentPath/$item"
+                if (item.endsWith("/")) {
+                    val folderName = item.trim('/')
+                    val cleanFullPath = fullPath.trim('/')
+                    if (cleanFullPath.equals(target, ignoreCase = true) || folderName.equals(target.substringAfterLast('/'), ignoreCase = true)) {
+                        folders.add("/$cleanFullPath")
+                    }
+                    folders.addAll(searchFolders(service, cleanFullPath, target))
+                }
+            }
+        } catch (_: Exception) {}
+        return folders
     }
 
     suspend fun createFolder(folderName: String, path: String): Boolean = withContext(Dispatchers.IO) {
@@ -329,88 +379,61 @@ class InventoryRepository @Inject constructor(
     }
 
     suspend fun updateCloudPath(newPath: String) = withContext(Dispatchers.IO) {
-        val url = preferenceManager.webDavUrl.first() ?: ""
-        val user = preferenceManager.webDavUser.first() ?: ""
-        val pass = preferenceManager.webDavPass.first() ?: ""
-        val protocol = preferenceManager.cloudProtocol.first() ?: "WEBDAV"
-        
-        // Clean scheme first to avoid "webdav://" leaks
-        var cleanUrl = url
-        if (url.startsWith("webdav://", ignoreCase = true)) cleanUrl = "http://" + url.substring(9)
-        else if (url.startsWith("webdavs://", ignoreCase = true)) cleanUrl = "https://" + url.substring(10)
-        
-        val scheme = cleanUrl.substringBefore("://", "https")
-        val rest = cleanUrl.substringAfter("://", "")
-        val hostPart = rest.substringBefore("/")
-        
-        val newFullUrl = "$scheme://$hostPart$newPath"
-        
-        preferenceManager.saveWebDavSettings(newFullUrl, user, pass, protocol)
+        val url = preferenceManager.webDavUrl.first() ?: return@withContext
+        val service = syncProvider.getService()
+        val user = preferenceManager.webDavUser.first() ?: return@withContext
+        val pass = preferenceManager.webDavPass.first() ?: return@withContext
+        service.configure(url, user, pass)
+        val meta = service.getFileWithMeta("inventory.isdb")
+        if (meta.content != null) {
+            val cleanPath = if (newPath.startsWith("/")) newPath else "/$newPath"
+            val uri = URI(url)
+            val newUrl = "${uri.scheme}://${uri.host}${if (uri.port != -1) ":${uri.port}" else ""}$cleanPath"
+            service.configure(newUrl, user, pass)
+            service.uploadFile("inventory.isdb", meta.content, null)
+            preferenceManager.saveWebDavSettings(newUrl, user, pass, preferenceManager.cloudProtocol.first())
+        }
     }
 
     suspend fun insertUser(user: User) = userDao.insertUser(user)
+    suspend fun deleteUser(user: User) = userDao.deleteUser(user)
 
     suspend fun changeOwnPassword(user: User, currentPassword: String, newPassword: String): String? {
-        val currentHash = if (user.role == UserRole.ADMIN) {
-            preferenceManager.adminPassword.first()
-        } else {
-            user.passwordHash
+        val currentHash = SecurityUtils.hashPassword(currentPassword)
+        if (user.passwordHash != null && user.passwordHash != currentHash) {
+            return "Das aktuelle Passwort ist falsch."
         }
-        if (!currentHash.isNullOrBlank() && SecurityUtils.hashPassword(currentPassword) != currentHash) {
-            return "Das aktuelle Passwort ist nicht korrekt."
-        }
-        val valid = if (user.role == UserRole.ADMIN) {
-            SecurityUtils.isValidPassword(newPassword)
-        } else {
-            newPassword.length >= 4
-        }
-        if (!valid) {
-            return if (user.role == UserRole.ADMIN) {
-                "Das Passwort benötigt mindestens 8 Zeichen sowie Groß-/Kleinbuchstaben, Zahl und Sonderzeichen."
-            } else {
-                "Das Passwort muss mindestens 4 Zeichen lang sein."
-            }
-        }
-
         val newHash = SecurityUtils.hashPassword(newPassword)
-        insertUser(user.copy(
+        val updatedUser = user.copy(
             passwordHash = newHash,
             isTemporaryPassword = false,
             lastModified = System.currentTimeMillis()
-        ))
-        if (user.role == UserRole.ADMIN) preferenceManager.setAdminPassword(newHash)
+        )
+        userDao.updateUser(updatedUser)
+        if (updatedUser.role == UserRole.ADMIN) {
+            preferenceManager.setAdminPassword(newHash)
+        }
         return null
     }
 
     suspend fun renameUser(oldUser: User, newName: String, newPasswordHash: String?, isTemporary: Boolean = false) = withContext(Dispatchers.IO) {
-        val newId = newName.lowercase().replace(" ", "_")
-        val newUser = oldUser.copy(
-            id = newId, 
-            name = newName, 
-            passwordHash = newPasswordHash,
-            isTemporaryPassword = isTemporary
+        val updated = oldUser.copy(
+            name = newName,
+            passwordHash = newPasswordHash ?: oldUser.passwordHash,
+            isTemporaryPassword = isTemporary,
+            lastModified = System.currentTimeMillis()
         )
-        userDao.insertUser(newUser)
-        if (oldUser.id != newId) {
-            logDao.updateUserId(oldUser.id, newId)
-            userDao.deleteUser(oldUser)
-            val current = preferenceManager.currentUserId.first()
-            if (current == oldUser.id) {
-                preferenceManager.setCurrentUserId(newId)
-            }
+        userDao.updateUser(updated)
+        if (updated.role == UserRole.ADMIN && updated.passwordHash != null) {
+            preferenceManager.setAdminPassword(updated.passwordHash)
         }
     }
 
     suspend fun insertItem(item: Item) = itemDao.insertItem(item)
 
     suspend fun renameItem(oldItem: Item, newItem: Item) = withContext(Dispatchers.IO) {
-        if (oldItem.inventoryNumber != newItem.inventoryNumber) {
-            itemDao.insertItem(newItem)
-            logDao.updateItemId(oldItem.inventoryNumber, newItem.inventoryNumber)
-            itemDao.deleteItem(oldItem)
-        } else {
-            itemDao.insertItem(newItem)
-        }
+        itemDao.deleteItem(oldItem)
+        itemDao.insertItem(newItem)
     }
 
     suspend fun performDeleteItem(item: Item) = itemDao.deleteItem(item)
@@ -423,6 +446,24 @@ class InventoryRepository @Inject constructor(
         val data = parseSyncData(json) ?: return@withContext
         data.warehouses.forEach { warehouseDao.insertWarehouse(it) }
         data.items.forEach { itemDao.insertItem(it.copy(serialNumbers = it.serialNumbers.orEmpty())) }
+        data.users.forEach { 
+            userDao.insertUser(it)
+            if (it.role == UserRole.ADMIN && it.passwordHash != null) {
+                preferenceManager.setAdminPassword(it.passwordHash)
+            }
+        }
+        data.logs.forEach { logDao.insertLog(it) }
+        data.packingLists.forEach { pl ->
+            val entity = PackingListEntity(
+                id = pl.id,
+                warehouseId = pl.warehouseId,
+                title = pl.title,
+                createdBy = pl.createdBy,
+                items = pl.items,
+                timestamp = pl.timestamp
+            )
+            packingListDao.insertPackingList(entity)
+        }
     }
 
     suspend fun updateItemStock(inventoryNumber: String, amount: Int, userId: String, isReturn: Boolean): Long {
@@ -491,8 +532,45 @@ class InventoryRepository @Inject constructor(
                 itemDao.insertItem(cloudItem.copy(serialNumbers = cloudItem.serialNumbers.orEmpty()))
             }
         }
-        cloudData.warehouses.forEach { warehouseDao.insertWarehouse(it) }
-        cloudData.users.forEach { userDao.insertUser(it) }
-        cloudData.logs.forEach { logDao.insertLog(it) }
+        cloudData.warehouses.forEach { cloudWarehouse ->
+            val localWarehouses = warehouseDao.getAllWarehousesSync()
+            if (!localWarehouses.any { it.id == cloudWarehouse.id }) {
+                warehouseDao.insertWarehouse(cloudWarehouse)
+            }
+        }
+        cloudData.users.forEach { cloudUser ->
+            val localUser = userDao.getAllUsersSync().find { it.id == cloudUser.id }
+            if (localUser == null) {
+                userDao.insertUser(cloudUser)
+                if (cloudUser.role == UserRole.ADMIN && cloudUser.passwordHash != null) {
+                    preferenceManager.setAdminPassword(cloudUser.passwordHash)
+                }
+            } else if (cloudUser.lastModified > localUser.lastModified) {
+                userDao.updateUser(cloudUser)
+                if (cloudUser.role == UserRole.ADMIN && cloudUser.passwordHash != null) {
+                    preferenceManager.setAdminPassword(cloudUser.passwordHash)
+                }
+            }
+        }
+        cloudData.logs.forEach { cloudLog ->
+            val localLogs = logDao.getAllLogsSync()
+            if (!localLogs.any { it.id == cloudLog.id }) {
+                logDao.insertLog(cloudLog)
+            }
+        }
+        cloudData.packingLists.forEach { cloudPl ->
+            val entity = PackingListEntity(
+                id = cloudPl.id,
+                warehouseId = cloudPl.warehouseId,
+                title = cloudPl.title,
+                createdBy = cloudPl.createdBy,
+                items = cloudPl.items,
+                timestamp = cloudPl.timestamp
+            )
+            val localLists = packingListDao.getAllPackingListsSync()
+            if (!localLists.any { it.id == cloudPl.id }) {
+                packingListDao.insertPackingList(entity)
+            }
+        }
     }
 }

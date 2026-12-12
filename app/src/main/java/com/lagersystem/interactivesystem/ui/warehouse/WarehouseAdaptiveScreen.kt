@@ -12,8 +12,6 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.PlaylistAdd
-import com.lagersystem.interactivesystem.ui.packinglist.PackingListScreen
 import androidx.compose.material3.*
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -319,7 +317,6 @@ fun WarehouseDetail(
 
     var showAdminForm by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<Item?>(null) }
-    var showPackingList by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -410,6 +407,19 @@ fun WarehouseDetail(
                                             }
                                         }
                                     )
+                                    DropdownMenuItem(
+                                        text = { Text("QR-Code Etiketten (PDF)") },
+                                        onClick = {
+                                            showExportMenu = false
+                                            scope.launch {
+                                                val warehouse = selectedWarehouse
+                                                val warehouseItems = items
+                                                if (warehouse != null) {
+                                                    ExportUtils.exportWarehouseQrLabelsPdf(context, warehouse, warehouseItems)
+                                                }
+                                            }
+                                        }
+                                    )
                                 }
                                 if (!cameraDisabled) {
                                     IconButton(onClick = onCameraClick) { 
@@ -420,9 +430,6 @@ fun WarehouseDetail(
                                     IconButton(onClick = onNfcClick) { 
                                         Icon(Icons.Default.Nfc, "NFC Scan") 
                                     }
-                                }
-                                IconButton(onClick = { showPackingList = true }) {
-                                    Icon(Icons.Default.PlaylistAdd, "Packliste")
                                 }
                             }
                         },
@@ -485,16 +492,6 @@ fun WarehouseDetail(
                 )
             }
         }
-    }
-
-    if (showPackingList && selectedWarehouse != null) {
-        PackingListScreen(
-            viewModel = hiltViewModel(),
-            warehouseId = selectedWarehouse!!.id,
-            isAdmin = isAdmin,
-            currentUserId = currentUserId,
-            onDismiss = { showPackingList = false }
-        )
     }
 }
 

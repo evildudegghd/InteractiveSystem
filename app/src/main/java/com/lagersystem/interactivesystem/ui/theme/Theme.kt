@@ -1,14 +1,11 @@
 package com.lagersystem.interactivesystem.ui.theme
 
-import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
 private val DarkColorScheme = darkColorScheme(
@@ -21,32 +18,48 @@ private val LightColorScheme = lightColorScheme(
     primary = Purple40,
     secondary = PurpleGrey40,
     tertiary = Pink40
-
-    /* Other default colors to override
-    background = Color(0xFFFFFBFE),
-    surface = Color(0xFFFFFBFE),
-    onPrimary = Color.White,
-    onSecondary = Color.White,
-    onTertiary = Color.White,
-    onBackground = Color(0xFF1C1B1F),
-    onSurface = Color(0xFF1C1B1F),
-    */
 )
+
+private fun buildColorScheme(primaryLight: Color, primaryDark: Color, darkTheme: Boolean): ColorScheme {
+    return if (darkTheme) {
+        darkColorScheme(
+            primary = primaryDark,
+            primaryContainer = primaryDark.copy(alpha = 0.25f),
+            onPrimaryContainer = primaryDark,
+            secondary = primaryDark,
+            surfaceVariant = Color(0xFF2C3036)
+        )
+    } else {
+        lightColorScheme(
+            primary = primaryLight,
+            primaryContainer = primaryLight.copy(alpha = 0.12f),
+            onPrimaryContainer = primaryLight,
+            secondary = primaryLight,
+            surfaceVariant = Color(0xFFE8EEF5)
+        )
+    }
+}
 
 @Composable
 fun InteractiveSystemTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    // Dynamic color is available on Android 12+
-    dynamicColor: Boolean = true,
+    colorTheme: String = "DYNAMIC",
     content: @Composable () -> Unit
 ) {
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    val context = LocalContext.current
+    val colorScheme = remember(darkTheme, colorTheme) {
+        when {
+            colorTheme == "DYNAMIC" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+                if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            }
+            colorTheme == "BLUE" -> buildColorScheme(Color(0xFF00639B), Color(0xFF91C1FF), darkTheme)
+            colorTheme == "GREEN" -> buildColorScheme(Color(0xFF2D6A4F), Color(0xFF74C69D), darkTheme)
+            colorTheme == "ORANGE" -> buildColorScheme(Color(0xFFD97706), Color(0xFFFBBF24), darkTheme)
+            colorTheme == "PURPLE" -> buildColorScheme(Color(0xFF6750A4), Color(0xFFD0BCFF), darkTheme)
+            colorTheme == "SLATE" -> buildColorScheme(Color(0xFF476072), Color(0xFF90AACB), darkTheme)
+            darkTheme -> DarkColorScheme
+            else -> LightColorScheme
         }
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
     }
 
     MaterialTheme(

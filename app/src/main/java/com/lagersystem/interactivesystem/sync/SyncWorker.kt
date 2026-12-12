@@ -56,13 +56,12 @@ class SyncWorker @AssistedInject constructor(
     companion object {
         private const val SYNC_WORK_NAME = "PeriodicInventorySync"
 
-        fun schedule(context: Context) {
+        fun schedule(context: Context, intervalHours: Long = 24L) {
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build()
 
-            // Minimum interval for PeriodicWork is 15 minutes
-            val syncRequest = PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES)
+            val syncRequest = PeriodicWorkRequestBuilder<SyncWorker>(intervalHours.coerceAtLeast(1L), TimeUnit.HOURS)
                 .setConstraints(constraints)
                 .setBackoffCriteria(BackoffPolicy.LINEAR, 5, TimeUnit.MINUTES)
                 .build()
