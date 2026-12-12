@@ -12,7 +12,7 @@ import com.lagersystem.interactivesystem.data.user.UserDao
 import com.lagersystem.interactivesystem.data.warehouse.Warehouse
 import com.lagersystem.interactivesystem.data.warehouse.WarehouseDao
 
-@Database(entities = [Warehouse::class, Item::class, User::class, LogEntry::class], version = 12, exportSchema = false)
+@Database(entities = [Warehouse::class, Item::class, User::class, LogEntry::class], version = 13, exportSchema = false)
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun warehouseDao(): WarehouseDao

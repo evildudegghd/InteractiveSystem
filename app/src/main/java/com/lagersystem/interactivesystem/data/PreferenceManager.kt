@@ -9,6 +9,7 @@ import com.lagersystem.interactivesystem.data.packinglist.PackingList
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.first
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -29,7 +30,9 @@ class PreferenceManager @Inject constructor(
     private val RECENT_WAREHOUSES = stringPreferencesKey("recent_warehouses")
     private val NFC_DISABLED_PERMANENT = booleanPreferencesKey("nfc_disabled_permanent")
     private val CAMERA_DISABLED_PERMANENT = booleanPreferencesKey("camera_disabled_permanent")
+    private val BACKUP_INTERVAL_HOURS = intPreferencesKey("backup_interval_hours")
     private fun themePreferenceKey(userId: String) = stringPreferencesKey("theme_$userId")
+    private fun colorThemePreferenceKey(userId: String) = stringPreferencesKey("color_theme_$userId")
     private fun returnReminderKey(userId: String) = booleanPreferencesKey("return_reminders_$userId")
 
     val webDavUrl: Flow<String?> = context.dataStore.data.map { it[WEBDAV_URL] }
@@ -40,8 +43,12 @@ class PreferenceManager @Inject constructor(
     val isSetupCompleted: Flow<Boolean> = context.dataStore.data.map { it[IS_SETUP_COMPLETED] ?: false }
     val currentUserId: Flow<String?> = context.dataStore.data.map { it[CURRENT_USER_ID] }
     val adminPassword: Flow<String?> = context.dataStore.data.map { it[ADMIN_PASSWORD] }
+    val backupIntervalHours: Flow<Int> = context.dataStore.data.map { it[BACKUP_INTERVAL_HOURS] ?: 24 }
     fun themePreference(userId: String?): Flow<String> = context.dataStore.data.map { preferences ->
         userId?.let { preferences[themePreferenceKey(it)] } ?: "SYSTEM"
+    }
+    fun colorThemePreference(userId: String?): Flow<String> = context.dataStore.data.map { preferences ->
+        userId?.let { preferences[colorThemePreferenceKey(it)] } ?: "DYNAMIC"
     }
     fun returnRemindersEnabled(userId: String): Flow<Boolean> =
         context.dataStore.data.map { it[returnReminderKey(userId)] ?: false }
@@ -109,9 +116,21 @@ class PreferenceManager @Inject constructor(
         }
     }
 
+    suspend fun setColorThemePreference(userId: String, preference: String) {
+        context.dataStore.edit {
+            it[colorThemePreferenceKey(userId)] = preference
+        }
+    }
+
     suspend fun setReturnRemindersEnabled(userId: String, enabled: Boolean) {
         context.dataStore.edit {
             it[returnReminderKey(userId)] = enabled
+        }
+    }
+
+    suspend fun setBackupIntervalHours(hours: Int) {
+        context.dataStore.edit {
+            it[BACKUP_INTERVAL_HOURS] = hours
         }
     }
 
@@ -122,7 +141,18 @@ class PreferenceManager @Inject constructor(
         val json = prefs[packingListKey(warehouseId)] ?: return@map emptyList()
         try {
             val type = object : TypeToken<List<PackingList>>() {}.type
-            gson.fromJson(json, type) ?: emptyList()
+            gson.fromJson<List<PackingList>>(json, type) ?: emptyList()
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun packingListsSync(warehouseId: Long, gson: Gson): List<PackingList> {
+        val prefs = context.dataStore.data.first()
+        val json = prefs[packingListKey(warehouseId)] ?: return emptyList()
+        return try {
+            val type = object : TypeToken<List<PackingList>>() {}.type
+            gson.fromJson<List<PackingList>>(json, type) ?: emptyList()
         } catch (e: Exception) {
             emptyList()
         }

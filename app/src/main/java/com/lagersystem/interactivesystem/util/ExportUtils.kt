@@ -2,10 +2,14 @@ package com.lagersystem.interactivesystem.util
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
 import androidx.core.content.FileProvider
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
 import com.lagersystem.interactivesystem.data.item.Item
 import com.lagersystem.interactivesystem.data.log.ActionType
 import com.lagersystem.interactivesystem.data.log.LogEntry
@@ -182,8 +186,17 @@ object ExportUtils {
     }
 
     fun exportWarehouseCsv(context: Context, warehouse: Warehouse, items: List<Item>, logs: List<LogEntry>) {
+        fun escapeCsv(field: String): String {
+            val sanitized = if (field.startsWith("=") || field.startsWith("+") || field.startsWith("-") || field.startsWith("@")) {
+                "'$field"
+            } else {
+                field
+            }
+            return "\"${sanitized.replace("\"", "\"\"")}\""
+        }
+
         val csvBuilder = StringBuilder().apply {
-            // Header (Warehouse items only, user data excluded)
+            append("\uFEFF") // UTF-8 BOM for Excel
             append("Inventarnummer;Name;Modell;Merkmale;Seriennummern;Vorhanden;Verwendet;Verschwunden\n")
             
             items.forEach { item ->
@@ -199,11 +212,11 @@ object ExportUtils {
                         itemLogs.filter { it.action == ActionType.FOUND }.sumOf { it.amount }
                 )
 
-                append("\"${item.inventoryNumber}\";")
-                append("\"${item.name}\";")
-                append("\"${item.model}\";")
-                append("\"${item.attributes}\";")
-                append("\"${item.serialNumbers.replace("\"", "\"\"").replace("\n", ", ")}\";")
+                append("${escapeCsv(item.inventoryNumber)};")
+                append("${escapeCsv(item.name)};")
+                append("${escapeCsv(item.model)};")
+                append("${escapeCsv(item.attributes)};")
+                append("${escapeCsv(item.serialNumbers.replace("\n", ", "))};")
                 append("${item.stock};")
                 append("$borrowed;")
                 append("$missing\n")
@@ -218,6 +231,132 @@ object ExportUtils {
         file.writeText(csvBuilder.toString(), Charsets.UTF_8)
 
         shareFile(context, file, "text/csv")
+    }
+
+    fun exportWarehouseQrLabelsPdf(context: Context, warehouse: Warehouse, items: List<Item>) {
+        fun generateQrBitmap(payload: String, size: Int): Bitmap? {
+            return try {
+                val hints = mapOf(EncodeHintType.MARGIN to 0)
+                val matrix = QRCodeWriter().encode(payload, BarcodeFormat.QR_CODE, size, size, hints)
+                val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                for (x in 0 until size) {
+                    for (y in 0 until size) {
+                        bmp.setPixel(x, y, if (matrix.get(x, y)) Color.BLACK else Color.WHITE)
+                    }
+                }
+                bmp
+            } catch (e: Exception) {
+                e.printStackTrace()
+                null
+            }
+        }
+
+        val pdfDocument = PdfDocument()
+        val pageWidth = 595
+        val pageHeight = 842
+
+        val cols = 3
+        val rows = 7
+        val labelsPerPage = cols * rows
+
+        val leftMargin = 25f
+        val topMargin = 40f
+        val cellWidth = (pageWidth - 2 * leftMargin) / cols
+        val cellHeight = (pageHeight - 2 * topMargin) / rows
+
+        val titlePaint = Paint().apply {
+            textSize = 10f
+            isFakeBoldText = true
+            color = Color.BLACK
+        }
+        val invNumPaint = Paint().apply {
+            textSize = 12f
+            isFakeBoldText = true
+            color = Color.BLACK
+        }
+        val bodyPaint = Paint().apply {
+            textSize = 8f
+            color = Color.DKGRAY
+        }
+        val borderPaint = Paint().apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 0.5f
+            color = Color.LTGRAY
+        }
+
+        var pageNumber = 0
+        var page = pdfDocument.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, ++pageNumber).create())
+        var canvas = page.canvas
+
+        items.forEachIndexed { index, item ->
+            val pageItemIndex = index % labelsPerPage
+            if (index > 0 && pageItemIndex == 0) {
+                pdfDocument.finishPage(page)
+                page = pdfDocument.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, ++pageNumber).create())
+                canvas = page.canvas
+            }
+
+            val col = pageItemIndex % cols
+            val row = pageItemIndex / cols
+
+            val cellLeft = leftMargin + col * cellWidth
+            val cellTop = topMargin + row * cellHeight
+            val cellRight = cellLeft + cellWidth - 4f
+            val cellBottom = cellTop + cellHeight - 4f
+
+            canvas.drawRoundRect(cellLeft, cellTop, cellRight, cellBottom, 6f, 6f, borderPaint)
+
+            val qrSize = 70
+            val payload = "ISDB:${item.inventoryNumber}"
+            val qrBitmap = generateQrBitmap(payload, qrSize)
+
+            if (qrBitmap != null) {
+                val qrLeft = cellLeft + 6f
+                val qrTop = cellTop + (cellHeight - qrSize) / 2f
+                canvas.drawBitmap(qrBitmap, qrLeft, qrTop, null)
+            }
+
+            val textLeft = cellLeft + 82f
+            val maxTextWidth = cellWidth - 88f
+            var textY = cellTop + 22f
+
+            fun fitText(text: String, paint: Paint): String {
+                if (paint.measureText(text) <= maxTextWidth) return text
+                var result = text
+                while (result.isNotEmpty() && paint.measureText("$result…") > maxTextWidth) {
+                    result = result.dropLast(1)
+                }
+                return "$result…"
+            }
+
+            canvas.drawText(fitText(item.inventoryNumber, invNumPaint), textLeft, textY, invNumPaint)
+            textY += 14f
+
+            canvas.drawText(fitText(item.name, titlePaint), textLeft, textY, titlePaint)
+            textY += 12f
+
+            if (item.model.isNotBlank()) {
+                canvas.drawText(fitText(item.model, bodyPaint), textLeft, textY, bodyPaint)
+                textY += 12f
+            }
+
+            val locationType = "${warehouse.name} • ${item.type}"
+            canvas.drawText(fitText(locationType, bodyPaint), textLeft, textY, bodyPaint)
+        }
+
+        pdfDocument.finishPage(page)
+
+        val documentsDir = File(context.getExternalFilesDir(null), "Documents")
+        if (!documentsDir.exists()) documentsDir.mkdirs()
+        val sanitizedName = warehouse.name.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+        val file = File(documentsDir, "${sanitizedName}_QR_Etiketten.pdf")
+
+        FileOutputStream(file).use { out ->
+            pdfDocument.writeTo(out)
+        }
+        pdfDocument.close()
+
+        shareFile(context, file, "application/pdf")
     }
 
     private fun shareFile(context: Context, file: File, mimeType: String) {

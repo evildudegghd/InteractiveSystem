@@ -11,6 +11,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.*
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.*
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -18,6 +19,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lagersystem.interactivesystem.data.log.ActionType
+import com.lagersystem.interactivesystem.data.warehouse.Warehouse
 import com.lagersystem.interactivesystem.ui.warehouse.WarehouseViewModel
 import java.text.SimpleDateFormat
 import java.util.*
@@ -29,10 +31,10 @@ fun LogScreen(
     currentUserId: String,
     windowWidthSizeClass: WindowWidthSizeClass = WindowWidthSizeClass.Compact
 ) {
-    val logModels by viewModel.logUiModels.collectAsStateWithLifecycle()
-    val selectedWarehouse by warehouseViewModel.selectedWarehouse.collectAsStateWithLifecycle()
-    val allWarehouses by warehouseViewModel.allWarehouses.collectAsStateWithLifecycle()
-    val recentIds by warehouseViewModel.recentWarehouseIds.collectAsStateWithLifecycle()
+    val logModels by viewModel.logUiModels.collectAsState(initial = emptyList<LogUiModel>())
+    val selectedWarehouse by warehouseViewModel.selectedWarehouse.collectAsState(initial = null)
+    val allWarehouses by warehouseViewModel.allWarehouses.collectAsState(initial = emptyList<Warehouse>())
+    val recentIds by warehouseViewModel.recentWarehouseIds.collectAsState(initial = emptyList<Long>())
 
     val recentWarehouses = remember(allWarehouses, recentIds) {
         recentIds.mapNotNull { id -> allWarehouses.find { it.id == id } }
@@ -72,10 +74,24 @@ fun LogScreen(
         }
     }
 
+    val sevenDaysMillis = 7 * 24 * 60 * 60 * 1000L
+    val overdueLogs = remember(lendLogs, returnLogs, now) {
+        lendLogs.filter { model ->
+            val log = model.logEntry
+            val isOlderThan7Days = (now - log.timestamp) > sevenDaysMillis
+            if (!isOlderThan7Days) return@filter false
+            val itemReturnAmount = returnLogs
+                .filter { it.logEntry.itemId == log.itemId && it.logEntry.userId == log.userId && it.logEntry.timestamp >= log.timestamp }
+                .sumOf { it.logEntry.amount }
+            itemReturnAmount < log.amount
+        }
+    }
+
     val visibleLogs = when (selectedTab) {
         0 -> if (ausleiheSubFilter == 1) myLendLogs else lendLogs
         1 -> if (rueckgabeSubFilter == 1) activeMyReturnLogs else activeReturnLogs
         2 -> statusLogs
+        3 -> overdueLogs
         else -> emptyList()
     }
 
@@ -137,6 +153,20 @@ fun LogScreen(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
                     text = { Text("Status (${statusLogs.size})") }
+                )
+                Tab(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
+                    text = {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Überfällig (${overdueLogs.size})")
+                            if (overdueLogs.isNotEmpty()) {
+                                Badge(containerColor = MaterialTheme.colorScheme.error) {
+                                    Text(overdueLogs.size.toString())
+                                }
+                            }
+                        }
+                    }
                 )
             }
 
@@ -297,7 +327,7 @@ fun LogListContent(
                     supportingContent = { 
                         Column {
                             Text("Lager: ${model.warehouseName}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
-                            Text("User: ${log.userId} | Menge: ${log.amount} | ${dateFormat.format(Date(log.timestamp))}")
+                            Text("User: ${model.userName} | Menge: ${log.amount} | ${dateFormat.format(Date(log.timestamp))}")
                         }
                     }
                 )
@@ -335,7 +365,7 @@ fun LogDetailCard(model: LogUiModel, dateFormat: SimpleDateFormat) {
             Text("Artikel: ${model.itemName}", style = MaterialTheme.typography.bodyMedium)
             Text("Inventarnummer: ${log.itemId}", style = MaterialTheme.typography.bodyMedium)
             Text("Lager: ${model.warehouseName}", style = MaterialTheme.typography.bodyMedium)
-            Text("Benutzer: ${log.userId}", style = MaterialTheme.typography.bodyMedium)
+            Text("Benutzer: ${model.userName}", style = MaterialTheme.typography.bodyMedium)
             Text("Anzahl / Menge: ${log.amount}", style = MaterialTheme.typography.bodyMedium)
             Text("Zeitpunkt: ${dateFormat.format(Date(log.timestamp))}", style = MaterialTheme.typography.bodyMedium)
         }

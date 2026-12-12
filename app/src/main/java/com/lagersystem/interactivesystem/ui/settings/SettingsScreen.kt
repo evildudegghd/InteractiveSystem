@@ -35,6 +35,7 @@ import com.lagersystem.interactivesystem.util.ConnectivityObserver
 import com.lagersystem.interactivesystem.util.SecurityUtils
 import com.lagersystem.interactivesystem.util.TotpUtils
 import com.lagersystem.interactivesystem.sync.ReturnReminderWorker
+import com.lagersystem.interactivesystem.sync.SyncWorker
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -61,6 +62,10 @@ fun SettingsScreen(
     val context = LocalContext.current
     val themePreference by preferenceManager.themePreference(currentUserId)
         .collectAsStateWithLifecycle(initialValue = "SYSTEM")
+    val colorThemePreference by preferenceManager.colorThemePreference(currentUserId)
+        .collectAsStateWithLifecycle(initialValue = "DYNAMIC")
+    val backupIntervalHours by preferenceManager.backupIntervalHours
+        .collectAsStateWithLifecycle(initialValue = 24)
     var remindersEnabled by remember(currentUser?.id) { mutableStateOf(false) }
 
     var expandedSection by remember { mutableStateOf<String?>(null) }
@@ -68,6 +73,8 @@ fun SettingsScreen(
     var backups by remember { mutableStateOf<List<String>>(emptyList()) }
     var userToEdit by remember { mutableStateOf<User?>(null) }
     var showOwnPasswordDialog by remember { mutableStateOf(false) }
+    var showAddUserDialog by remember { mutableStateOf(false) }
+    var userToDelete by remember { mutableStateOf<User?>(null) }
 
     var showFolderPicker by remember { mutableStateOf(false) }
     var currentRemotePath by remember { mutableStateOf("/") }
@@ -158,7 +165,7 @@ fun SettingsScreen(
                         modifier = Modifier.padding(8.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text("Darstellung", style = MaterialTheme.typography.titleSmall)
+                        Text("Dunkel-/Hell-Modus", style = MaterialTheme.typography.titleSmall)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf("SYSTEM" to "System", "LIGHT" to "Hell", "DARK" to "Dunkel").forEach { (value, label) ->
                                 FilterChip(
@@ -169,6 +176,68 @@ fun SettingsScreen(
                                         }
                                     },
                                     label = { Text(label) }
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text("Farb-Theme (Google Pixel Style)", style = MaterialTheme.typography.titleSmall)
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(
+                                    selected = colorThemePreference == "DYNAMIC",
+                                    onClick = {
+                                        currentUserId?.let { id ->
+                                            scope.launch { preferenceManager.setColorThemePreference(id, "DYNAMIC") }
+                                        }
+                                    },
+                                    label = { Text("🎨 Material You") }
+                                )
+                                FilterChip(
+                                    selected = colorThemePreference == "BLUE",
+                                    onClick = {
+                                        currentUserId?.let { id ->
+                                            scope.launch { preferenceManager.setColorThemePreference(id, "BLUE") }
+                                        }
+                                    },
+                                    label = { Text("🔵 Blau") }
+                                )
+                                FilterChip(
+                                    selected = colorThemePreference == "GREEN",
+                                    onClick = {
+                                        currentUserId?.let { id ->
+                                            scope.launch { preferenceManager.setColorThemePreference(id, "GREEN") }
+                                        }
+                                    },
+                                    label = { Text("🟢 Grün") }
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(
+                                    selected = colorThemePreference == "ORANGE",
+                                    onClick = {
+                                        currentUserId?.let { id ->
+                                            scope.launch { preferenceManager.setColorThemePreference(id, "ORANGE") }
+                                        }
+                                    },
+                                    label = { Text("🟠 Orange") }
+                                )
+                                FilterChip(
+                                    selected = colorThemePreference == "PURPLE",
+                                    onClick = {
+                                        currentUserId?.let { id ->
+                                            scope.launch { preferenceManager.setColorThemePreference(id, "PURPLE") }
+                                        }
+                                    },
+                                    label = { Text("🟣 Purpur") }
+                                )
+                                FilterChip(
+                                    selected = colorThemePreference == "SLATE",
+                                    onClick = {
+                                        currentUserId?.let { id ->
+                                            scope.launch { preferenceManager.setColorThemePreference(id, "SLATE") }
+                                        }
+                                    },
+                                    label = { Text("⚪ Schiefer") }
                                 )
                             }
                         }
@@ -230,6 +299,18 @@ fun SettingsScreen(
                         Text("Angemeldet als: ${currentUser?.name}", style = MaterialTheme.typography.labelLarge)
                         Spacer(Modifier.height(8.dp))
                         
+                        if (isAdmin) {
+                            Button(
+                                onClick = { showAddUserDialog = true },
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(Icons.Default.PersonAdd, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Neuen Benutzer anlegen")
+                            }
+                        }
+
                         users.forEach { user ->
                             Card(
                                 modifier = Modifier
@@ -244,6 +325,13 @@ fun SettingsScreen(
                                     leadingContent = {
                                         if (user.passwordHash != null) Icon(Icons.Default.Lock, null)
                                         else Icon(Icons.Default.Person, null)
+                                    },
+                                    trailingContent = {
+                                        if (isAdmin && user.id != currentUserId) {
+                                            IconButton(onClick = { userToDelete = user }) {
+                                                Icon(Icons.Default.Delete, contentDescription = "Löschen", tint = MaterialTheme.colorScheme.error)
+                                            }
+                                        }
                                     }
                                 )
                             }
@@ -369,6 +457,24 @@ fun SettingsScreen(
                                 } 
                             }, shape = RoundedCornerShape(16.dp)) {
                                 Text("Speichern & Pfad wählen")
+                            }
+
+                            HorizontalDivider()
+                            Text("Automatischer Backup-Rhythmus", style = MaterialTheme.typography.titleSmall)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(6 to "6h", 12 to "12h", 24 to "24h (Täglich)", 48 to "48h").forEach { (hours, label) ->
+                                    FilterChip(
+                                        selected = backupIntervalHours == hours,
+                                        onClick = {
+                                            scope.launch {
+                                                preferenceManager.setBackupIntervalHours(hours)
+                                                SyncWorker.schedule(context, hours.toLong())
+                                                snackbarHostState.showSnackbar("Backup-Rhythmus auf $label gesetzt")
+                                            }
+                                        },
+                                        label = { Text(label) }
+                                    )
+                                }
                             }
                         }
                     }
@@ -714,6 +820,125 @@ fun SettingsScreen(
             }
         )
     }
+
+    if (showAddUserDialog) {
+        AddUserDialog(
+            onDismiss = { showAddUserDialog = false },
+            onSave = { name, role, password ->
+                scope.launch {
+                    val userId = name.lowercase().trim().replace(" ", "_")
+                    val hash = password?.let { SecurityUtils.hashPassword(it) }
+                    val newUser = User(
+                        id = userId,
+                        name = name,
+                        role = role,
+                        passwordHash = hash
+                    )
+                    repository.insertUser(newUser)
+                    if (role == UserRole.ADMIN && hash != null) {
+                        preferenceManager.setAdminPassword(hash)
+                    }
+                    showAddUserDialog = false
+                    snackbarHostState.showSnackbar("Benutzer '$name' erfolgreich angelegt")
+                }
+            }
+        )
+    }
+
+    if (userToDelete != null) {
+        AlertDialog(
+            onDismissRequest = { userToDelete = null },
+            title = { Text("Benutzer löschen?") },
+            text = { Text("Möchten Sie den Benutzer '${userToDelete!!.name}' wirklich unwiderruflich löschen?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            repository.deleteUser(userToDelete!!)
+                            snackbarHostState.showSnackbar("Benutzer '${userToDelete!!.name}' gelöscht")
+                            userToDelete = null
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Löschen")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { userToDelete = null }) { Text("Abbrechen") }
+            }
+        )
+    }
+}
+
+@Composable
+fun AddUserDialog(
+    onDismiss: () -> Unit,
+    onSave: (String, UserRole, String?) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var role by remember { mutableStateOf(UserRole.USER) }
+    var password by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Neuen Benutzer anlegen") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Name des Benutzers") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text("Rolle auswählen:", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = role == UserRole.USER,
+                        onClick = { role = UserRole.USER },
+                        label = { Text("Benutzer") }
+                    )
+                    FilterChip(
+                        selected = role == UserRole.ADMIN,
+                        onClick = { role = UserRole.ADMIN },
+                        label = { Text("Administrator") }
+                    )
+                }
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { 
+                        password = it
+                        error = if (it.isNotEmpty() && !SecurityUtils.isValidPassword(it)) {
+                            "Passwort muss mind. 8 Zeichen, Groß-/Kleinbuchstaben, Zahl und Sonderzeichen enthalten."
+                        } else null
+                    },
+                    label = { Text("Passwort (optional)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    visualTransformation = PasswordVisualTransformation(),
+                    isError = error != null,
+                    supportingText = error?.let { { Text(it) } },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = name.isNotBlank() && (password.isEmpty() || error == null),
+                onClick = {
+                    onSave(name.trim(), role, password.ifBlank { null })
+                }
+            ) {
+                Text("Anlegen")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Abbrechen") }
+        }
+    )
 }
 
 @Composable

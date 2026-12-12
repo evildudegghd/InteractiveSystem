@@ -13,7 +13,8 @@ import javax.inject.Inject
 data class LogUiModel(
     val logEntry: LogEntry,
     val itemName: String,
-    val warehouseName: String
+    val warehouseName: String,
+    val userName: String
 )
 
 @HiltViewModel
@@ -37,14 +38,17 @@ class LogViewModel @Inject constructor(
                 repository.getAllLogs(),
                 flow { emit(repository.getAllItemsSync()) },
                 flow { emit(repository.getAllWarehousesSync()) },
+                repository.getAllUsers(),
                 _selectedWarehouse
-            ) { logs, items, warehouses, selectedWh ->
+            ) { logs, items, warehouses, users, selectedWh ->
                 val itemMap = items.associateBy { it.inventoryNumber }
                 val warehouseMap = warehouses.associateBy { it.id }
+                val userMap = users.associateBy { it.id }
 
                 logs.mapNotNull { log ->
                     val item = itemMap[log.itemId]
                     val warehouse = item?.warehouseId?.let { warehouseMap[it] }
+                    val user = userMap[log.userId]
 
                     if (selectedWh != null && item?.warehouseId != selectedWh.id) {
                         return@mapNotNull null
@@ -53,7 +57,8 @@ class LogViewModel @Inject constructor(
                     LogUiModel(
                         logEntry = log,
                         itemName = item?.name ?: log.itemId,
-                        warehouseName = warehouse?.name ?: "Unbekanntes Lager"
+                        warehouseName = warehouse?.name ?: "Unbekanntes Lager",
+                        userName = user?.name ?: log.userId
                     )
                 }
             }.collect {

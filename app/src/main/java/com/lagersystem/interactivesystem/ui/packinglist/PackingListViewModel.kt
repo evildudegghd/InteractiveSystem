@@ -43,4 +43,20 @@ class PackingListViewModel @Inject constructor(
             repository.deletePackingList(warehouseId, id)
         }
     }
+
+    fun bulkLendPackingList(list: PackingList, borrowerName: String) {
+        viewModelScope.launch {
+            list.items.forEach { item ->
+                repository.updateItemStock(item.inventoryNumber, item.quantity, borrowerName, isReturn = false)
+            }
+        }
+    }
+
+    fun bulkReturnPackingList(list: PackingList, userId: String) {
+        viewModelScope.launch {
+            list.items.forEach { item ->
+                repository.updateItemStock(item.inventoryNumber, item.quantity, userId, isReturn = true)
+            }
+        }
+    }
 }

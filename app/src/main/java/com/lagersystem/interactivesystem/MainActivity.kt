@@ -19,16 +19,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.*
+import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.lagersystem.interactivesystem.scanner.ScannerManager
 import com.lagersystem.interactivesystem.data.PreferenceManager
 import com.lagersystem.interactivesystem.data.item.Item
+import com.lagersystem.interactivesystem.data.warehouse.Warehouse
 import com.lagersystem.interactivesystem.data.repository.InventoryRepository
 import com.lagersystem.interactivesystem.data.user.UserRole
 import com.lagersystem.interactivesystem.ui.login.LoginScreen
@@ -89,20 +93,19 @@ class MainActivity : ComponentActivity() {
             val currentUserId by preferenceManager.currentUserId.collectAsStateWithLifecycle(initialValue = null)
             val themePreference by preferenceManager.themePreference(currentUserId)
                 .collectAsStateWithLifecycle(initialValue = "SYSTEM")
+            val colorThemePreference by preferenceManager.colorThemePreference(currentUserId)
+                .collectAsStateWithLifecycle(initialValue = "DYNAMIC")
             val users by repository.getAllUsers().collectAsStateWithLifecycle(initialValue = emptyList())
             
             val isSetupCompleted = isSetupCompletedState.value
-            
-            LaunchedEffect(isSetupCompleted, users) {
-                if (isSetupCompleted == true && users.isEmpty()) {
-                    preferenceManager.setSetupCompleted(false)
-                }
-            }
 
             val status by connectivityObserver.observe().collectAsState(initial = ConnectivityObserver.Status.Available)
             val isOffline = status != ConnectivityObserver.Status.Available
 
-            InteractiveSystemTheme(darkTheme = resolveDarkTheme(themePreference, isSystemInDarkTheme())) {
+            InteractiveSystemTheme(
+                darkTheme = resolveDarkTheme(themePreference, isSystemInDarkTheme()),
+                colorTheme = colorThemePreference
+            ) {
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
                     containerColor = MaterialTheme.colorScheme.background,
@@ -345,6 +348,12 @@ fun MainApp(
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
+                    icon = { Icon(Icons.Default.Description, contentDescription = "Packlisten") },
+                    label = { Text("Packlisten") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
                     icon = { Icon(Icons.Default.Settings, contentDescription = "Einstellungen") },
                     label = { Text("Einstellungen") }
                 )
@@ -408,7 +417,63 @@ fun MainApp(
                     currentUserId = currentUserId.orEmpty(),
                     windowWidthSizeClass = windowSizeClass.widthSizeClass
                 )
-                2 -> SettingsScreen(
+                2 -> {
+                    val selectedWarehouse by warehouseViewModel.selectedWarehouse.collectAsState(initial = null)
+                    val allWarehouses by warehouseViewModel.allWarehouses.collectAsState(initial = emptyList<Warehouse>())
+                    val recentIds by warehouseViewModel.recentWarehouseIds.collectAsState(initial = emptyList<Long>())
+                    val recentWarehouses = remember(allWarehouses, recentIds) {
+                        recentIds.mapNotNull { id -> allWarehouses.find { it.id == id } }
+                    }
+
+                    if (selectedWarehouse == null) {
+                        Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                Text(
+                                    "Kein Lager ausgewählt",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    textAlign = TextAlign.Center
+                                )
+                                Text(
+                                    "Bitte wähle im Tab 'Lager' ein spezifisches Lager aus, um Packlisten anzuzeigen und zu verwalten.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    textAlign = TextAlign.Center,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                if (recentWarehouses.isNotEmpty()) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(
+                                        "Zuletzt verwendete Lager:",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    recentWarehouses.forEach { warehouse ->
+                                        OutlinedButton(
+                                            onClick = { warehouseViewModel.selectWarehouse(warehouse) },
+                                            modifier = Modifier.fillMaxWidth(0.8f),
+                                            shape = RoundedCornerShape(12.dp)
+                                        ) {
+                                            Icon(Icons.Default.Home, null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(warehouse.name)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        PackingListScreen(
+                            viewModel = hiltViewModel(),
+                            warehouseId = selectedWarehouse!!.id,
+                            isAdmin = isAdmin,
+                            currentUserId = currentUserId.orEmpty()
+                        )
+                    }
+                }
+                3 -> SettingsScreen(
                     preferenceManager = preferenceManager, 
                     repository = repository,
                     connectivityObserver = connectivityObserver

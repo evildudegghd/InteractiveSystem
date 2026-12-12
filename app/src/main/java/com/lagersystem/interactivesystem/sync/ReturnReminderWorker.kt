@@ -15,13 +15,14 @@ import java.util.concurrent.TimeUnit
 
 @HiltWorker
 class ReturnReminderWorker @AssistedInject constructor(
-    @Assisted private val appContext: Context,
+    @Assisted appContext: Context,
     @Assisted workerParams: WorkerParameters,
     private val repository: InventoryRepository,
     private val preferenceManager: PreferenceManager
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
+        val appContext = applicationContext
         val userId = inputData.getString(KEY_USER_ID) ?: return Result.failure()
         val inventoryNumber = inputData.getString(KEY_INVENTORY_NUMBER) ?: return Result.failure()
         val loanLogId = inputData.getLong(KEY_LOAN_LOG_ID, -1L)
