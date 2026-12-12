@@ -7,6 +7,7 @@ import com.lagersystem.interactivesystem.data.item.ItemDao
 import com.lagersystem.interactivesystem.data.log.LogDao
 import com.lagersystem.interactivesystem.data.user.UserDao
 import com.lagersystem.interactivesystem.data.warehouse.WarehouseDao
+import com.lagersystem.interactivesystem.data.packinglist.PackingListDao
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -41,4 +42,7 @@ object DatabaseModule {
 
     @Provides
     fun provideLogDao(db: AppDatabase): LogDao = db.logDao()
+
+    @Provides
+    fun providePackingListDao(db: AppDatabase): PackingListDao = db.packingListDao()
 }

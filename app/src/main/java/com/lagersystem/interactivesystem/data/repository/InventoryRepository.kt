@@ -18,11 +18,7 @@ import com.lagersystem.interactivesystem.sync.CloudSyncProvider
 import com.lagersystem.interactivesystem.sync.CloudSyncService
 import com.lagersystem.interactivesystem.util.SecurityUtils
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.withContext
 import java.net.URI
 import java.text.SimpleDateFormat
@@ -37,6 +33,7 @@ class InventoryRepository @Inject constructor(
     private val warehouseDao: WarehouseDao,
     private val userDao: UserDao,
     private val logDao: LogDao,
+    private val packingListDao: PackingListDao,
     private val syncProvider: CloudSyncProvider,
     private val preferenceManager: PreferenceManager
 ) {
@@ -180,29 +177,7 @@ class InventoryRepository @Inject constructor(
     }
 
     suspend fun performOverwriteFromCloud(cloudData: SyncData, etag: String): SyncData = withContext(Dispatchers.IO) {
-        val localItems = itemDao.getAllItemsSync()
-        val localWarehouses = warehouseDao.getAllWarehousesSync()
-        val localUsers = userDao.getAllUsersSync()
-        
-        val isSame = localItems == cloudData.items &&
-                     localWarehouses == cloudData.warehouses &&
-                     localUsers == cloudData.users
-
-        if (!isSame) {
-            itemDao.deleteAll()
-            warehouseDao.deleteAll()
-            userDao.deleteAll()
-            logDao.deleteAll()
-            cloudData.items.forEach { itemDao.insertItem(it.copy(serialNumbers = it.serialNumbers.orEmpty())) }
-            cloudData.warehouses.forEach { warehouseDao.insertWarehouse(it) }
-            cloudData.users.forEach { 
-                userDao.insertUser(it)
-                if (it.role == UserRole.ADMIN && it.passwordHash != null) {
-                    preferenceManager.setAdminPassword(it.passwordHash)
-                }
-            }
-            cloudData.logs.forEach { logDao.insertLog(it) }
-        }
+        mergeData(cloudData)
         preferenceManager.saveLastSyncEtag(etag.trim().removeSurrounding("\""))
         _syncStatus.value = SyncStatus.Success
         cloudData
@@ -264,11 +239,23 @@ class InventoryRepository @Inject constructor(
     }
 
     private suspend fun uploadLocalState(ifMatchEtag: String?) {
+        val allWarehouses = warehouseDao.getAllWarehousesSync()
+        val allPackingLists = packingListDao.getAllPackingListsSync().map { entity ->
+            PackingList(
+                id = entity.id,
+                warehouseId = entity.warehouseId,
+                title = entity.title,
+                createdBy = entity.createdBy,
+                items = entity.items,
+                timestamp = entity.timestamp
+            )
+        }
         val localData = SyncData(
             items = itemDao.getAllItemsSync(),
-            warehouses = warehouseDao.getAllWarehousesSync(),
+            warehouses = allWarehouses,
             users = userDao.getAllUsersSync(),
-            logs = logDao.getAllLogsSync()
+            logs = logDao.getAllLogsSync(),
+            packingLists = allPackingLists
         )
         val json = gson.toJson(localData)
         val service = syncProvider.getService()
@@ -280,7 +267,8 @@ class InventoryRepository @Inject constructor(
                           remoteData.items != localData.items ||
                           remoteData.warehouses != localData.warehouses ||
                           remoteData.users != localData.users ||
-                          remoteData.logs != localData.logs
+                          remoteData.logs != localData.logs ||
+                          remoteData.packingLists != localData.packingLists
 
         if (!remote.isError && isDifferent) {
             rotateBackups(service, json)
@@ -313,9 +301,38 @@ class InventoryRepository @Inject constructor(
 
     suspend fun getItemByInventoryNumber(inventoryNumber: String) = itemDao.getItemByInventoryNumber(inventoryNumber)
     suspend fun getAllItemsSync() = itemDao.getAllItemsSync()
-    fun getPackingLists(warehouseId: Long) = preferenceManager.packingLists(warehouseId, gson)
-    suspend fun savePackingList(warehouseId: Long, packingList: PackingList) = preferenceManager.savePackingList(warehouseId, packingList, gson)
-    suspend fun deletePackingList(warehouseId: Long, id: String) = preferenceManager.deletePackingList(warehouseId, id, gson)
+    
+    fun getPackingLists(warehouseId: Long): Flow<List<PackingList>> {
+        return packingListDao.getPackingLists(warehouseId).map { entities ->
+            entities.map { entity ->
+                PackingList(
+                    id = entity.id,
+                    warehouseId = entity.warehouseId,
+                    title = entity.title,
+                    createdBy = entity.createdBy,
+                    items = entity.items,
+                    timestamp = entity.timestamp
+                )
+            }
+        }
+    }
+
+    suspend fun savePackingList(warehouseId: Long, packingList: PackingList) = withContext(Dispatchers.IO) {
+        val entity = PackingListEntity(
+            id = packingList.id,
+            warehouseId = packingList.warehouseId,
+            title = packingList.title,
+            createdBy = packingList.createdBy,
+            items = packingList.items,
+            timestamp = packingList.timestamp
+        )
+        packingListDao.insertPackingList(entity)
+    }
+
+    suspend fun deletePackingList(warehouseId: Long, id: String) = withContext(Dispatchers.IO) {
+        packingListDao.deletePackingListById(id)
+    }
+
     fun searchItems(query: String) = itemDao.searchItems(query)
     fun getItemsByWarehouse(warehouseId: Long) = itemDao.getItemsByWarehouse(warehouseId)
     fun getAllWarehouses() = warehouseDao.getAllWarehouses()
@@ -436,6 +453,17 @@ class InventoryRepository @Inject constructor(
             }
         }
         data.logs.forEach { logDao.insertLog(it) }
+        data.packingLists.forEach { pl ->
+            val entity = PackingListEntity(
+                id = pl.id,
+                warehouseId = pl.warehouseId,
+                title = pl.title,
+                createdBy = pl.createdBy,
+                items = pl.items,
+                timestamp = pl.timestamp
+            )
+            packingListDao.insertPackingList(entity)
+        }
     }
 
     suspend fun updateItemStock(inventoryNumber: String, amount: Int, userId: String, isReturn: Boolean): Long {
@@ -514,12 +542,34 @@ class InventoryRepository @Inject constructor(
             val localUser = userDao.getAllUsersSync().find { it.id == cloudUser.id }
             if (localUser == null) {
                 userDao.insertUser(cloudUser)
+                if (cloudUser.role == UserRole.ADMIN && cloudUser.passwordHash != null) {
+                    preferenceManager.setAdminPassword(cloudUser.passwordHash)
+                }
+            } else if (cloudUser.lastModified > localUser.lastModified) {
+                userDao.updateUser(cloudUser)
+                if (cloudUser.role == UserRole.ADMIN && cloudUser.passwordHash != null) {
+                    preferenceManager.setAdminPassword(cloudUser.passwordHash)
+                }
             }
         }
         cloudData.logs.forEach { cloudLog ->
             val localLogs = logDao.getAllLogsSync()
             if (!localLogs.any { it.id == cloudLog.id }) {
                 logDao.insertLog(cloudLog)
+            }
+        }
+        cloudData.packingLists.forEach { cloudPl ->
+            val entity = PackingListEntity(
+                id = cloudPl.id,
+                warehouseId = cloudPl.warehouseId,
+                title = cloudPl.title,
+                createdBy = cloudPl.createdBy,
+                items = cloudPl.items,
+                timestamp = cloudPl.timestamp
+            )
+            val localLists = packingListDao.getAllPackingListsSync()
+            if (!localLists.any { it.id == cloudPl.id }) {
+                packingListDao.insertPackingList(entity)
             }
         }
     }
