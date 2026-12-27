@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material3.*
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
+import com.lagersystem.interactivesystem.ui.common.IservLoginDialog
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
@@ -83,6 +84,7 @@ fun SetupScreen(
     var cloudPass by remember { mutableStateOf("") }
     var cloudPath by remember { mutableStateOf("/LagerData") }
     var showFolderPicker by remember { mutableStateOf(false) }
+    var showIservDialog by remember { mutableStateOf(false) }
     var cloudConnectionChanged by remember { mutableStateOf(false) }
 
     LaunchedEffect(isWebDavValid) {
@@ -536,7 +538,18 @@ fun SetupScreen(
                         }
                         SetupViewModel.SetupStep.WEBDAV -> {
                             Text("${cloudProtocol.name}-Synchronisierung", style = MaterialTheme.typography.headlineSmall)
-                            Spacer(Modifier.height(16.dp))
+                            Spacer(Modifier.height(8.dp))
+                            Button(
+                                onClick = { showIservDialog = true },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer)
+                            ) {
+                                Icon(Icons.Default.School, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("🏫 Mit IServ anmelden (SSO)")
+                            }
+                            Spacer(Modifier.height(12.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box {
                                     OutlinedButton(onClick = { protocolExpanded = true }, shape = RoundedCornerShape(16.dp)) {
@@ -1015,6 +1028,21 @@ fun SetupScreen(
             )
         }
     }
+
+    if (showIservDialog) {
+        IservLoginDialog(
+            onDismiss = { showIservDialog = false },
+            onSuccess = { domain, user, pass ->
+                cloudProtocol = SetupViewModel.CloudProtocol.WEBDAV
+                cloudUrl = "https://$domain/webdav/"
+                cloudUser = user
+                cloudPass = pass
+                showIservDialog = false
+                cloudConnectionChanged = true
+                viewModel.testWebDav(cloudProtocol, cloudUrl, cloudPort, cloudUser, cloudPass)
+            }
+        )
     }
-    }
+}
+}
 }

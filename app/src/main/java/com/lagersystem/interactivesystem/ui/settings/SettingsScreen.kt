@@ -36,6 +36,7 @@ import com.lagersystem.interactivesystem.util.SecurityUtils
 import com.lagersystem.interactivesystem.util.TotpUtils
 import com.lagersystem.interactivesystem.sync.ReturnReminderWorker
 import com.lagersystem.interactivesystem.sync.SyncWorker
+import com.lagersystem.interactivesystem.ui.common.IservLoginDialog
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -77,6 +78,7 @@ fun SettingsScreen(
     var userToDelete by remember { mutableStateOf<User?>(null) }
 
     var showFolderPicker by remember { mutableStateOf(false) }
+    var showIservDialog by remember { mutableStateOf(false) }
     var currentRemotePath by remember { mutableStateOf("/") }
     var remoteFolders by remember { mutableStateOf<List<String>>(emptyList()) }
     var isBrowsing by remember { mutableStateOf(false) }
@@ -391,6 +393,18 @@ fun SettingsScreen(
                         val protocols = listOf("WEBDAV", "FTP", "SFTP", "SMB")
 
                         Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { showIservDialog = true },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer)
+                            ) {
+                                Icon(Icons.Default.School, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("🏫 Mit IServ anmelden (SSO)")
+                            }
+                            Spacer(Modifier.height(4.dp))
+
                             Box {
                                 OutlinedButton(onClick = { protocolExpanded = true }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
                                     Text("Protokoll: $protocol")
@@ -683,6 +697,25 @@ fun SettingsScreen(
             confirmButton = {},
             dismissButton = {
                 TextButton(onClick = { showRollbackDialog = false }) { Text("Abbrechen") }
+            }
+        )
+    }
+
+    if (showIservDialog) {
+        IservLoginDialog(
+            onDismiss = { showIservDialog = false },
+            onSuccess = { domain, user, pass ->
+                showIservDialog = false
+                scope.launch {
+                    val fullUrl = "https://$domain/webdav/"
+                    preferenceManager.saveWebDavSettings(fullUrl, user, pass, "WEBDAV")
+                    isBrowsing = true
+                    showFolderPicker = true
+                    remoteFolders = repository.getFolders("/")
+                    currentRemotePath = "/"
+                    isBrowsing = false
+                    snackbarHostState.showSnackbar("IServ-Zugangsdaten gespeichert. Bitte Pfad wählen.")
+                }
             }
         )
     }
